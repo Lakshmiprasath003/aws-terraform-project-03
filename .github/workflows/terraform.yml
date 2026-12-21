@@ -4,15 +4,26 @@ on:
   push:
     branches:
       - main
+
   workflow_dispatch:
+    inputs:
+      deploy:
+        description: "Confirm AWS infrastructure deployment"
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   id-token: write
 
+concurrency:
+  group: terraform-project-03
+  cancel-in-progress: false
+
 jobs:
   terraform-validation:
-    name: Terraform Validation
+    name: Terraform Validation and Plan
     runs-on: ubuntu-latest
 
     steps:
@@ -53,3 +64,45 @@ jobs:
           name: terraform-plan
           path: tfplan
           retention-days: 1
+
+  terraform-apply:
+    name: Terraform Apply
+    needs: terraform-validation
+
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy == true && github.ref == 'refs/heads/main' }}
+
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.3
+
+      - name: Configure AWS Apply Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Verify AWS Identity
+        run: aws sts get-caller-identity
+
+      - name: Terraform Init
+        run: terraform init
+
+      - name: Download Terraform Plan
+        uses: actions/download-artifact@v4
+        with:
+          name: terraform-plan
+          path: .
+
+      - name: Terraform Apply
+        run: terraform apply -input=false tfplan
+
+      - name: Terraform Outputs
+        run: terraform output
